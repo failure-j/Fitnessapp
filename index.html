@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bulk Log</title>
+<meta name="claude:search" content="A private calorie and weight tracker for gaining muscle. Search a food, enter grams, millilitres or pieces, and it works out calories, protein, carbs and fat. Log daily bodyweight, and it estimates your real maintenance calories from your own data, then sets a surplus target. Similar to MacroFactor or MyFitnessPal. Dark green and cream, mobile first.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bulk Log">
+<style>
+:root{--bg:#f3f1ea;--card:#fff;--ink:#1d2a22;--mute:#6b776f;--line:#dcd9ce;--acc:#1f6b45;--acc2:#e7f1ea;--warn:#b4531a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#101611;--card:#19221b;--ink:#e8efe9;--mute:#93a198;--line:#2a362d;--acc:#4fbf84;--acc2:#1f3327;--warn:#e69561;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#101611;--card:#19221b;--ink:#e8efe9;--mute:#93a198;--line:#2a362d;--acc:#4fbf84;--acc2:#1f3327;--warn:#e69561;color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 "Avenir Next",Avenir,"Segoe UI",system-ui,sans-serif}
+main{max-width:520px;margin:0 auto;padding:16px 16px 96px}
+h1{font-size:22px;margin:4px 0 14px;letter-spacing:-.01em}
+h2{font-size:15px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:12px}
+.big{font-size:40px;font-weight:700;letter-spacing:-.02em;line-height:1}
+.mute{color:var(--mute);font-size:13px}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{flex:1;min-width:0}
+.sp{justify-content:space-between}
+.sp>*{flex:none}
+input,select{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px;margin:0}
+label{display:block;font-size:13px;color:var(--mute);margin:8px 0 3px}
+button{font:inherit;border:0;border-radius:10px;padding:11px 14px;background:var(--acc);color:#fff;font-weight:600;width:100%;cursor:pointer}
+button.ghost{background:var(--acc2);color:var(--acc)}
+button.x{background:none;color:var(--mute);width:auto;padding:4px 8px;font-size:18px}
+.bar{height:10px;background:var(--acc2);border-radius:6px;overflow:hidden;margin:10px 0 4px}
+.bar i{display:block;height:100%;background:var(--acc);border-radius:6px}
+.bar.over i{background:var(--warn)}
+.item{display:flex;align-items:center;gap:8px;padding:9px 0;border-top:1px solid var(--line)}
+.item:first-of-type{border-top:0}
+.item b{flex:1;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chips{display:flex;gap:6px;overflow-x:auto;padding-bottom:6px;margin-bottom:6px}
+.chip{flex:none;width:auto;background:var(--acc2);color:var(--acc);padding:7px 11px;font-size:14px}
+nav{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:flex;padding:6px 8px;padding-bottom:calc(6px + env(safe-area-inset-bottom,0px))}
+nav button{background:none;color:var(--mute);padding:9px 4px;font-size:14px}
+nav button.on{color:var(--acc)}
+.note{background:var(--acc2);border-radius:10px;padding:10px;font-size:14px;margin-top:10px}
+.svgw{overflow-x:auto}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<nav id="nav"></nav>
+<script>
+var KEY='bulklog.v1', editing=false, S, tab='today', day=today();
+function today(){var d=new Date();return fmt(d)}
+function fmt(d){return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')}
+function shift(k,n){var d=new Date(k+'T12:00:00');d.setDate(d.getDate()+n);return fmt(d)}
+function load(){try{var r=localStorage.getItem(KEY);if(r)return JSON.parse(r)}catch(e){}return {p:null,logs:{},w:{},custom:[]}}
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}}
+S=load();
+function esc(t){return String(t).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function $(i){return document.getElementById(i)}
+function num(i){var v=parseFloat($(i).value);return isNaN(v)?null:v}
+
+/* ---- calculations ---- */
+function dayKcal(k){return (S.logs[k]||[]).reduce(function(a,f){return a+f.k},0)}
+function dayProt(k){return (S.logs[k]||[]).reduce(function(a,f){return a+(f.p||0)},0)}
+function formulaTDEE(){var p=S.p;if(!p)return null;var b=10*p.wt+6.25*p.h-5*p.age+(p.sex==='m'?5:-161);return Math.round(b*p.act)}
+function adaptive(){
+  var pts=[],intake=[],i,k,w=S.w,end=today();
+  for(i=0;i<28;i++){k=shift(end,-i);if(w[k]!=null)pts.push([-i,w[k]]);if(dayKcal(k)>0&&k!==end)intake.push(dayKcal(k))}
+  if(pts.length<4||intake.length<7)return null;
+  var span=pts[0][0]-pts[pts.length-1][0];if(span<7)return null;
+  var n=pts.length,sx=0,sy=0,sxy=0,sxx=0;
+  pts.forEach(function(q){sx+=q[0];sy+=q[1];sxy+=q[0]*q[1];sxx+=q[0]*q[0]});
+  var slope=(n*sxy-sx*sy)/(n*sxx-sx*sx);
+  var avg=intake.reduce(function(a,b){return a+b},0)/intake.length;
+  var t=Math.round(avg-slope*7700);
+  if(t<1200||t>6000)return null;
+  return {tdee:t,perWeek:slope*7,avg:Math.round(avg),days:intake.length}
+}
+function maint(){var a=adaptive();return a?{v:a.tdee,src:'your data',a:a}:{v:formulaTDEE(),src:'formula estimate',a:null}}
+function target(){var m=maint();if(!m.v)return null;return m.v+(S.p.sur||300)}
+function latestW(){var ks=Object.keys(S.w).sort();return ks.length?S.w[ks[ks.length-1]]:(S.p?S.p.wt:null)}
+
+/* ---- views ---- */
+function render(){
+  var a=$('app');
+  if(!S.p||editing){a.innerHTML=setupView();$('nav').innerHTML='';return}
+  a.innerHTML={today:todayView,weight:weightView,plan:planView}[tab]();
+  $('nav').innerHTML=[['today','Today'],['weight','Weight'],['plan','Plan']].map(function(t){return '<button class="'+(tab===t[0]?'on':'')+'" onclick="go(\''+t[0]+'\')">'+t[1]+'</button>'}).join('');
+}
+function go(t){tab=t;render();window.scrollTo(0,0)}
+
+function setupView(){var p=S.p||{wt:70,h:175,age:25,sex:'m',act:1.55,sur:300};
+ return '<h1>Set up Bulk Log</h1><div class="card"><p class="mute" style="margin-top:0">This gives a starting maintenance estimate. After about two weeks of logging food and weight, the app replaces it with a number worked out from your own results.</p>'+
+ '<div class="row"><div><label>Weight (kg)</label><input id="s_wt" type="number" step="0.1" value="'+p.wt+'"></div><div><label>Height (cm)</label><input id="s_h" type="number" value="'+p.h+'"></div></div>'+
+ '<div class="row"><div><label>Age</label><input id="s_age" type="number" value="'+p.age+'"></div><div><label>Sex</label><select id="s_sex"><option value="m"'+(p.sex==='m'?' selected':'')+'>Male</option><option value="f"'+(p.sex==='f'?' selected':'')+'>Female</option></select></div></div>'+
+ '<label>Activity level</label><select id="s_act">'+[[1.2,'Desk job, little exercise'],[1.375,'Light: 1–3 workouts a week'],[1.55,'Moderate: 3–5 workouts a week'],[1.725,'Hard: 6–7 workouts a week']].map(function(o){return '<option value="'+o[0]+'"'+(p.act==o[0]?' selected':'')+'>'+o[1]+'</option>'}).join('')+'</select>'+
+ '<label>Daily surplus (kcal above maintenance)</label><input id="s_sur" type="number" value="'+p.sur+'"><p class="mute">250–350 is a good start for lean muscle gain.</p>'+
+ '<button onclick="saveSetup()">Save and start</button></div>'}
+function saveSetup(){var wt=num('s_wt'),h=num('s_h'),age=num('s_age'),sur=num('s_sur');
+ if(!wt||!h||!age||sur==null){$('app').insertAdjacentHTML('afterbegin','<div class="note">Fill in every field.</div>');return}
+ S.p={wt:wt,h:h,age:age,sex:$('s_sex').value,act:parseFloat($('s_act').value),sur:sur};
+ if(!S.w[today()])S.w[today()]=wt;
+ editing=false;save();tab='today';render()}
+
+var DB=[['Chicken breast, cooked',165,31,0,3.6],['Chicken breast, raw',120,22.5,0,2.6],['Chicken thigh, cooked',209,26,0,11],['Turkey breast',135,30,0,1],['Beef mince, cooked',250,26,0,15],['Beef steak, cooked',271,25,0,19],['Salmon, cooked',208,20,0,13],['Tuna, canned',116,26,0,1],['Egg, whole',143,12.6,0.7,9.5,50],['Milk, whole',61,3.2,4.8,3.3,0,'ml'],['Greek yogurt',59,10,3.6,0.4],['Cottage cheese',98,11,3.4,4.3],['Cheddar cheese',403,25,1.3,33],['Whey protein powder',400,80,8,6,30],['White rice, cooked',130,2.7,28,0.3],['White rice, raw',360,7,79,0.6],['Pasta, cooked',158,5.8,31,0.9],['Pasta, raw',357,13,71,1.5],['Oats, dry',380,13,66,7],['Bread, white',265,9,49,3.2,30],['Potato',77,2,17,0.1],['Sweet potato',86,1.6,20,0.1],['Lentils, cooked',116,9,20,0.4],['Beans, cooked',127,8.7,23,0.5],['Hummus',166,8,14,10],['Tofu',76,8,1.9,4.8],['Banana',89,1.1,23,0.3,120],['Apple',52,0.3,14,0.2,180],['Dates',282,2.5,75,0.4,24],['Orange juice',45,0.7,10,0.2,0,'ml'],['Honey',304,0.3,82,0],['Broccoli',34,2.8,7,0.4],['Avocado',160,2,9,15,150],['Olive oil',884,0,0,100,0,'ml'],['Butter',717,0.9,0.1,81],['Peanut butter',588,25,20,50],['Almonds',579,21,22,50]];
+function G(t,a){a.forEach(function(x){x[0]+=' ('+t+')'});return a}
+DB=DB.concat(G('nut',[['Walnuts',654,15,14,65],['Cashews',553,18,30,44],['Pistachios',562,20,28,45],['Hazelnuts',628,15,17,61],['Pecans',691,9,14,72],['Macadamia nuts',718,8,14,76],['Brazil nuts',659,14,12,67],['Peanuts',567,26,16,49],['Pine nuts',673,14,13,68],['Mixed nuts',607,20,21,54],['Chestnuts, roasted',245,3.2,53,2.2],['Coconut, dried',660,7,24,65]]),G('seed',[['Sunflower seeds',584,21,20,51],['Pumpkin seeds',559,30,11,49],['Chia seeds',486,17,42,31],['Flax seeds',534,18,29,42],['Sesame seeds',573,18,23,50],['Tahini',595,17,21,54],['Almond butter',614,21,19,56]]),G('fruit',[['Pomegranate',83,1.7,19,1.2,280],['Pomegranate seeds',83,1.7,19,1.2],['Mango',60,0.8,15,0.4,200],['Pineapple',50,0.5,13,0.1],['Watermelon',30,0.6,7.6,0.2],['Melon',34,0.8,8,0.2],['Grapes',69,0.7,18,0.2],['Strawberries',32,0.7,7.7,0.3,18],['Blueberries',57,0.7,14,0.3],['Raspberries',52,1.2,12,0.7],['Blackberries',43,1.4,10,0.5],['Orange',47,0.9,12,0.1,150],['Tangerine',53,0.8,13,0.3,90],['Lemon',29,1.1,9,0.3,60],['Grapefruit',42,0.8,11,0.1,250],['Pear',57,0.4,15,0.1,180],['Peach',39,0.9,10,0.3,150],['Plum',46,0.7,11,0.3,65],['Apricot',48,1.4,11,0.4,35],['Cherries',63,1,16,0.2],['Kiwi',61,1.1,15,0.5,75],['Fig, fresh',74,0.8,19,0.3,50],['Fig, dried',249,3.3,64,0.9,20],['Raisins',299,3.1,79,0.5],['Apricots, dried',241,3.4,63,0.5,10],['Prunes',240,2.2,64,0.4,10],['Papaya',43,0.5,11,0.3],['Guava',68,2.6,14,1,55],['Passion fruit',97,2.2,23,0.7,18],['Lychee',66,0.8,17,0.4],['Dragon fruit',60,1.2,13,0.4,300],['Coconut, fresh',354,3.3,15,33],['Persimmon',70,0.6,19,0.2,170],['Coconut water',19,0.7,3.7,0.2,0,'ml'],['Apple juice',46,0.1,11,0.1,0,'ml']]),G('veg',[['Tomato',18,0.9,3.9,0.2,120],['Cucumber',15,0.7,3.6,0.1,300],['Carrot',41,0.9,10,0.2,60],['Onion',40,1.1,9,0.1,110],['Garlic',149,6.4,33,0.5,3],['Bell pepper',31,1,6,0.3,150],['Spinach',23,2.9,3.6,0.4],['Lettuce',15,1.4,2.9,0.2],['Cabbage',25,1.3,6,0.1],['Cauliflower',25,1.9,5,0.3],['Zucchini',17,1.2,3.1,0.3,200],['Eggplant',25,1,6,0.2,300],['Mushrooms',22,3.1,3.3,0.3],['Green peas',81,5.4,14,0.4],['Corn',96,3.4,21,1.5],['Green beans',31,1.8,7,0.1],['Asparagus',20,2.2,3.9,0.1],['Beetroot',43,1.6,10,0.2],['Pumpkin',26,1,6.5,0.1],['Olives',115,0.8,6,11,4],['French fries',312,3.4,41,15],['Edamame',121,12,9,5]]),[['Lamb, cooked',294,25,0,21],['Pork loin, cooked',242,27,0,14],['Bacon, cooked',541,37,1.4,42,8],['Sausage, pork',301,12,2,27,50],['Ham',145,21,1.5,6],['Beef liver',175,27,5,5],['Chicken wings, cooked',254,27,0,16],['Duck, cooked',337,19,0,28],['Ground turkey, cooked',203,27,0,10],['Beef jerky',410,33,11,26],['Shrimp, cooked',99,24,0.2,0.3],['Cod, cooked',105,23,0,0.9],['Tilapia, cooked',128,26,0,2.7],['Sardines, canned',208,25,0,11],['Mackerel, cooked',262,24,0,18],['Crab',97,19,0,1.5],['Egg white',52,11,0.7,0.2,33],['Egg yolk',322,16,3.6,27,17],['Milk, skim',34,3.4,5,0.1,0,'ml'],['Milk, semi-skimmed',46,3.4,4.8,1.7,0,'ml'],['Yogurt, plain whole',61,3.5,4.7,3.3],['Yogurt, low fat',63,5.3,7,1.6],['Kefir',41,3.4,4.5,1,0,'ml'],['Labneh',160,7,4,13],['Mozzarella',280,28,3,17],['Feta cheese',264,14,4,21],['Halloumi',321,21,2.6,25],['Parmesan',431,38,4,29],['Cream cheese',342,6,4,34],['Heavy cream',340,2.1,2.8,36,0,'ml'],['Ice cream',207,3.5,24,11],['Ghee',900,0,0,100],['Soy milk',33,2.9,1.7,1.8,0,'ml'],['Almond milk, unsweetened',15,0.6,0.3,1.2,0,'ml'],['Oat milk',47,1,7,1.5,0,'ml'],['Protein bar',380,30,35,12,60],['Brown rice, cooked',112,2.3,24,0.8],['Quinoa, cooked',120,4.4,21,1.9],['Couscous, cooked',112,3.8,23,0.2],['Bulgur, cooked',83,3,19,0.2],['Bread, whole wheat',247,13,41,3.4,35],['Pita bread',275,9,56,1.2,60],['Tortilla wrap',312,8,52,8,45],['Naan',290,9,50,6,90],['Bagel',250,10,49,1.5,95],['Noodles, cooked',138,4.5,25,2.1],['Instant noodles, dry',450,9,63,18],['Cornflakes',357,7.5,84,0.4],['Granola',471,10,64,20],['Muesli',363,10,66,6],['Oatmeal porridge, cooked',71,2.5,12,1.5],['Crackers',430,9,70,12],['Rice cakes',387,8,82,2.8,9],['Flour, white',364,10,76,1],['Sugar',387,0,100,0],['Popcorn',387,13,78,4.5],['Chickpeas, cooked',164,8.9,27,2.6],['Falafel',333,13,32,18,17],['Dark chocolate',598,8,46,43],['Milk chocolate',535,8,59,30],['Biscuits',480,6,68,20,10],['Croissant',406,8,46,21,60],['Cake',370,5,53,16],['Donut',452,5,51,25,60],['Potato chips',536,7,53,35],['Pizza',266,11,33,10],['Burger, fast food',295,17,24,14,200],['Jam',250,0.4,65,0.1],['Chocolate spread',539,6,58,31],['Maple syrup',260,0,67,0],['Cola',42,0,10.6,0,0,'ml'],['Energy drink',45,0,11,0,0,'ml'],['Mayonnaise',680,1,0.6,75],['Ketchup',101,1,27,0.1],['Sunflower oil',884,0,0,100,0,'ml'],['Coconut oil',862,0,0,100],['Mass gainer powder',380,20,70,3,100],['Coffee, black',1,0.1,0,0,0,'ml']]);
+var sel=null;
+function allFoods(){return DB.concat(S.custom||[])}
+function dayMac(k){var r={k:0,p:0,c:0,f:0};(S.logs[k]||[]).forEach(function(x){r.k+=x.k;r.p+=x.p||0;r.c+=x.c||0;r.f+=x.f||0});return r}
+function macroT(t){var w=latestW(),p=Math.round(2*w),f=Math.round(w);return {p:p,f:f,c:Math.max(0,Math.round((t-p*4-f*9)/4))}}
+function mb(l,v,t){var o=v>t*1.1;return '<div class="row sp" style="margin-top:8px"><span>'+l+'</span><span class="mute">'+Math.round(v)+' / '+t+' g</span></div><div class="bar'+(o?' over':'')+'" style="margin:4px 0 0"><i style="width:'+Math.min(100,v/t*100)+'%"></i></div>'}
+function check(m,T,t){var o=[];
+ function g(n,v,tg,tip){var d=tg-v;if(d>8&&d>tg*0.1)o.push('Short on '+n+' by '+Math.round(d)+' g. '+tip);else if(d<-tg*0.15)o.push(n+' is '+Math.round(-d)+' g over target.')}
+ var kd=t-m.k;if(kd>150)o.push('You are '+Math.round(kd)+' kcal under target. Without the surplus you will not gain.');else if(kd<-250)o.push('You are '+Math.round(-kd)+' kcal over target.');
+ g('protein',m.p,T.p,'Add about '+Math.round((T.p-m.p)/31*100)+' g cooked chicken breast or a whey shake.');
+ g('carbs',m.c,T.c,'About '+Math.round((T.c-m.c)/28*100)+' g cooked white rice covers it.');
+ g('fat',m.f,T.f,'About '+Math.round((T.f-m.f)/14)+' tbsp olive oil or '+Math.round((T.f-m.f)*2)+' g peanut butter covers it.');
+ return o.length?o.map(function(x){return '<p style="margin:6px 0">'+x+'</p>'}).join(''):'<p style="margin:0">Calories and macros are all close to target. Nice day.</p>'}
+function recent(){var out=[],seen={},ks=Object.keys(S.logs).sort().reverse();ks.forEach(function(k){(S.logs[k]||[]).slice().reverse().forEach(function(f){if(out.length<6&&!seen[f.n]){seen[f.n]=1;out.push(f)}})});return out}
+function todayView(){
+ var k=day,t=target(),T=macroT(t),m=dayMac(k),left=t-m.k,pct=Math.min(100,m.k/t*100);
+ var list=(S.logs[k]||[]).map(function(f,i){return '<div class="item"><div style="flex:1;min-width:0"><b style="display:block">'+esc(f.n)+'</b><span class="mute">'+f.k+' kcal · P '+(f.p||0)+' · C '+(f.c||0)+' · F '+(f.f||0)+'</span></div><button class="x" onclick="delFood('+i+')">×</button></div>'}).join('')||'<p class="mute" style="margin:0">Nothing logged yet. Search a food below to add it.</p>';
+ var rc=recent().map(function(f,i){return '<button class="chip" onclick="again('+i+')">'+esc(f.n)+'</button>'}).join('');
+ return '<div class="row sp"><button class="x" onclick="nav(-1)">‹</button><h1 style="margin:0">'+(k===today()?'Today':k)+'</h1><button class="x" onclick="nav(1)">›</button></div>'+
+ '<div class="card" style="margin-top:12px"><div class="row sp"><div><div class="big">'+Math.round(m.k)+'</div><div class="mute">of '+t+' kcal target</div></div><div style="text-align:right"><div style="font-size:22px;font-weight:700">'+Math.abs(Math.round(left))+'</div><div class="mute">'+(left>=0?'kcal left':'kcal over')+'</div></div></div><div class="bar'+(left<-t*0.05?' over':'')+'"><i style="width:'+pct+'%"></i></div>'+
+ mb('Protein',m.p,T.p)+mb('Carbs',m.c,T.c)+mb('Fat',m.f,T.f)+'</div>'+
+ (m.k>0?'<div class="card"><h2>Day check</h2>'+check(m,T,t)+'</div>':'')+
+ '<div class="card"><h2>Meals</h2>'+list+'</div>'+
+ '<div class="card"><h2>Add food</h2>'+(rc?'<div class="mute">Eat it again</div><div class="chips">'+rc+'</div>':'')+
+ '<input id="q" placeholder="Search a food, e.g. chicken, rice, egg" oninput="search()"><div id="res" style="margin-top:8px"></div><div id="pick"></div>'+
+ '<details style="margin-top:12px"><summary class="mute">Food not in the list? Add your own</summary><label>Name</label><input id="cn" placeholder="e.g. Biscuit from the kiosk"><label>The label values are for</label><select id="cm" onchange="cmode()"><option value="s">One serving or piece</option><option value="g">100 g</option></select><p class="mute" style="margin:8px 0 0">Only calories are required. Add protein, carbs and fat if you know them.</p><div class="row"><div><label>Calories</label><input id="ck" type="number" inputmode="decimal"></div><div><label>Protein (g)</label><input id="cp" type="number" inputmode="decimal"></div></div><div class="row"><div><label>Carbs (g)</label><input id="cc" type="number" inputmode="decimal"></div><div><label>Fat (g)</label><input id="cf" type="number" inputmode="decimal"></div></div><label id="cl">How many servings did you eat?</label><input id="ca" type="number" inputmode="decimal" value="1"><label style="display:flex;gap:8px;align-items:center;color:var(--ink);font-size:15px"><input id="cs" type="checkbox" checked style="width:auto"> Save it so I can search it next time</label><button style="margin-top:10px" onclick="addCustom()">Add to today</button></details></div>'}
+function nav(n){var d=shift(day,n);if(d>today())return;day=d;render()}
+function search(){var q=$('q').value.trim().toLowerCase(),L=allFoods(),r=[];
+ L.forEach(function(f,i){if(!q||f[0].toLowerCase().indexOf(q)>-1)r.push(i)});
+ $('res').innerHTML=r.slice(0,15).map(function(i){return '<button class="chip" style="margin:0 6px 6px 0" onclick="pick('+i+')">'+esc(L[i][0])+'</button>'}).join('')||'<span class="mute">No match. Add it as your own food below.</span>'}
+function pick(i){sel=i;var f=allFoods()[i],u=f[6]||'g',big=u==='ml'?'L':'kg';
+ $('pick').innerHTML='<div class="note"><b>'+esc(f[0])+'</b><div class="row" style="margin-top:8px"><input id="amt" type="number" inputmode="decimal" placeholder="Amount" oninput="prev()"><select id="unit" onchange="prev()">'+(f[7]?'<option value="p">servings</option>':'<option value="1">'+u+'</option><option value="1000">'+big+'</option>'+(f[5]?'<option value="p">pieces</option>':''))+'</select></div><div id="prev" class="mute" style="margin:8px 0">Enter an amount.</div><button onclick="addSel()">Add to today</button></div>'}
+function calc(){var f=allFoods()[sel],a=parseFloat($('amt').value),u=$('unit').value;if(!a||a<=0)return null;
+ var g=u==='p'?a*f[5]:a*parseFloat(u),r=g/100,un=$('unit').options[$('unit').selectedIndex].text;
+ return {n:f[0]+' · '+a+' '+un,k:Math.round(f[1]*r),p:Math.round(f[2]*r*10)/10,c:Math.round(f[3]*r*10)/10,f:Math.round(f[4]*r*10)/10}}
+function prev(){var x=calc();$('prev').innerHTML=x?x.k+' kcal · P '+x.p+' g · C '+x.c+' g · F '+x.f+' g':'Enter an amount.'}
+function addSel(){var x=calc();if(!x)return;(S.logs[day]=S.logs[day]||[]).push(x);save();render()}
+function again(i){var f=recent()[i];(S.logs[day]=S.logs[day]||[]).push({n:f.n,k:f.k,p:f.p,c:f.c,f:f.f});save();render()}
+function cmode(){var g=$('cm').value==='g';$('cl').textContent=g?'How many grams did you eat?':'How many servings did you eat?';$('ca').value=g?'':'1'}
+function addCustom(){var n=$('cn').value.trim(),k=num('ck'),p=num('cp')||0,c=num('cc')||0,f=num('cf')||0,a=num('ca'),g=$('cm').value==='g';
+ if(!n||!k||!a||a<=0){flash('Enter a name, the calories and the amount you ate.');return}
+ var r=g?a/100:a,un=g?a+' g':a+(a==1?' serving':' servings');
+ if($('cs').checked){(S.custom=S.custom||[]).push(g?[n,k,p,c,f]:[n,k,p,c,f,100,'g','servings'])}
+ (S.logs[day]=S.logs[day]||[]).push({n:n+' · '+un,k:Math.round(k*r),p:Math.round(p*r*10)/10,c:Math.round(c*r*10)/10,f:Math.round(f*r*10)/10});save();render()}
+function delFood(i){S.logs[day].splice(i,1);save();render()}
+
+function weightView(){
+ var ks=Object.keys(S.w).sort(),cur=S.w[today()];
+ var rows=ks.slice(-14).reverse().map(function(k){return '<div class="item"><b>'+k+'</b><span>'+S.w[k]+' kg</span><button class="x" onclick="delW(\''+k+'\')">×</button></div>'}).join('')||'<p class="mute" style="margin:0">No weigh-ins yet.</p>';
+ return '<h1>Weight</h1><div class="card"><h2>Log today\'s weight</h2><div class="row"><input id="w_v" type="number" step="0.1" inputmode="decimal" placeholder="kg" value="'+(cur||'')+'"><button onclick="saveW()">Save</button></div><p class="mute" style="margin-bottom:0">Weigh yourself each morning, after the bathroom and before eating.</p></div>'+
+ '<div class="card"><h2>Trend</h2><div class="svgw">'+chart(ks)+'</div></div><div class="card"><h2>Recent weigh-ins</h2>'+rows+'</div>'}
+function saveW(){var v=num('w_v');if(!v||v<20||v>400)return;S.w[today()]=v;save();render()}
+function delW(k){delete S.w[k];save();render()}
+function chart(ks){
+ ks=ks.slice(-30);if(ks.length<2)return '<p class="mute" style="margin:0">Log at least two weigh-ins to see a chart.</p>';
+ var v=ks.map(function(k){return S.w[k]}),mn=Math.min.apply(0,v)-.5,mx=Math.max.apply(0,v)+.5,W=420,H=140,P=24;
+ var pts=v.map(function(y,i){return [P+i*(W-2*P)/(ks.length-1),H-P-(y-mn)/(mx-mn)*(H-2*P)]});
+ return '<svg viewBox="0 0 '+W+' '+H+'" width="100%" role="img" aria-label="Weight chart"><polyline fill="none" stroke="var(--acc)" stroke-width="3" stroke-linejoin="round" points="'+pts.map(function(p){return p.join(',')}).join(' ')+'"/>'+pts.map(function(p){return '<circle cx="'+p[0]+'" cy="'+p[1]+'" r="3.5" fill="var(--acc)"/>'}).join('')+
+ '<text x="4" y="14" font-size="11" fill="var(--mute)">'+mx.toFixed(1)+' kg</text><text x="4" y="'+(H-6)+'" font-size="11" fill="var(--mute)">'+mn.toFixed(1)+' kg</text></svg>'}
+
+function planView(){
+ var m=maint(),t=target(),a=m.a,sur=S.p.sur,msg='';
+ if(a){var r=a.perWeek;
+  if(r<0.1)msg='You are gaining '+r.toFixed(2)+' kg per week, which is too slow for muscle gain. Raise your target by about 150 kcal and check again in two weeks.';
+  else if(r>0.5)msg='You are gaining '+r.toFixed(2)+' kg per week, which is faster than muscle can grow. Extra gain is mostly fat. Lower your target by about 150 kcal.';
+  else msg='You are gaining '+r.toFixed(2)+' kg per week, which is the lean-gain zone (0.1–0.5 kg). Keep your target where it is.'}
+ else{var ks=Object.keys(S.logs).filter(function(k){return dayKcal(k)>0}).length;msg='Maintenance is estimated from a formula for now. To switch to your real number, log food for 7+ days (excluding today) and weigh in on 4+ days across at least a week. Food days so far: '+ks+'.'}
+ return '<h1>Plan</h1><div class="card"><div class="mute">Estimated maintenance ('+m.src+')</div><div class="big">'+m.v+' <span style="font-size:18px">kcal</span></div>'+
+ (a?'<p class="mute" style="margin-bottom:0">Based on '+a.days+' days averaging '+a.avg+' kcal while your weight changed '+(a.perWeek>=0?'+':'')+a.perWeek.toFixed(2)+' kg per week.</p>':'')+'</div>'+
+ '<div class="card"><div class="mute">Daily target</div><div class="big">'+t+' <span style="font-size:18px">kcal</span></div><div class="mute" style="margin-top:6px">Maintenance + '+sur+' kcal surplus · Protein '+macroT(t).p+' g · Carbs '+macroT(t).c+' g · Fat '+macroT(t).f+' g</div><div class="note">'+msg+'</div></div>'+
+ '<div class="card"><h2>Settings</h2><label>Daily surplus (kcal)</label><div class="row"><input id="p_sur" type="number" value="'+sur+'"><button onclick="setSur()">Update</button></div>'+
+ '<div class="row" style="margin-top:12px"><button class="ghost" onclick="S.p.wt=latestW();editing=true;render()">Edit profile</button><button class="ghost" onclick="backup()">Copy backup</button></div>'+
+ '<label>Restore from backup</label><input id="rest" placeholder="Paste backup text here"><button class="ghost" style="margin-top:8px" onclick="restore()">Restore</button></div>'}
+function setSur(){var v=num('p_sur');if(v==null)return;S.p.sur=v;save();render()}
+function backup(){var t=JSON.stringify({p:S.p,logs:S.logs,w:S.w,custom:S.custom});
+ try{navigator.clipboard.writeText(t).then(function(){flash('Backup copied. Paste it into Notes to keep it safe.')},function(){manual(t)})}catch(e){manual(t)}}
+function manual(t){$('rest').value=t;$('rest').select();flash('Copy the text in the box below.')}
+function restore(){try{var d=JSON.parse($('rest').value);if(!d.logs||!d.w)throw 0;S={p:d.p,logs:d.logs,w:d.w,custom:d.custom||[]};save();render();flash('Backup restored.')}catch(e){flash('That backup text could not be read.')}}
+function flash(m){$('app').insertAdjacentHTML('afterbegin','<div class="note" id="fl">'+m+'</div>');setTimeout(function(){var f=$('fl');if(f)f.remove()},3500)}
+render();
+</script>
+</body>
+</html>
